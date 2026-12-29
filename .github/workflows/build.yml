@@ -1,0 +1,59 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "RUNNER_IMAGE=$ImageOS $ImageVersion"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build for iphoneos (no signing)
+        run: |
+          xcodebuild -project BuildTest.xcodeproj -scheme BuildTest \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          echo "App: $APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry BuildTest-unsigned.ipa Payload && ls -l BuildTest-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BuildTest-unsigned
+          path: out/BuildTest-unsigned.ipa
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" out/BuildTest-unsigned.ipa \
+            --repo "${{ github.repository }}" \
+            --title "编译测试 $TAG" \
+            --notes "Unsigned IPA built on $(xcodebuild -version | head -1), sign it yourself."
